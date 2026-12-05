@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>i-TORQ · Interactive 3D Tyre Visualizer</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;font:13px/1.45 system-ui,"Segoe UI",Arial,sans-serif;color:#2b2d31;background:#dcdbd6}
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+.p{position:fixed;background:rgba(248,248,245,.94);border:1px solid #c6c5bf;border-radius:6px;box-shadow:0 2px 12px rgba(0,0,0,.08)}
+#top{left:16px;top:14px;padding:10px 14px}.logo{font-size:22px;letter-spacing:.5px;font-weight:800}.logo i{color:#2f5f93;font-style:normal}
+.sub{display:block;font-size:11px;color:#666}.badge{margin-top:6px;display:inline-block;border:1px solid #9aa;border-radius:3px;padding:1px 7px;font-size:11px;font-weight:600}
+#nav{left:16px;top:104px;padding:6px;display:flex;flex-direction:column;gap:4px;width:176px}
+button{font:inherit;color:#2b2d31;background:#fff;border:1px solid #c0bfb9;border-radius:4px;padding:6px 9px;cursor:pointer}button:hover{background:#eef2f7}
+button.on{background:#2f5f93;color:#fff;border-color:#2f5f93}#nav button{text-align:left}
+#info{right:16px;top:14px;bottom:74px;width:350px;padding:14px 16px;overflow:auto}
+#info h2{margin:2px 0 8px;font-size:17px}#info h4{margin:12px 0 3px;font-size:10.5px;letter-spacing:.8px;text-transform:uppercase;color:#2f5f93}
+#info p{margin:0}.tag{font-size:10.5px;color:#777;letter-spacing:.6px}.sc{background:#eceae5;border-radius:4px;padding:6px 8px;margin:6px 0;font-size:12px}
+.r{margin:9px 0}.rl{font-weight:600;font-size:12px;display:flex;justify-content:space-between}.rl em{font-style:normal;color:#2f5f93}
+.bb{position:relative;height:17px;background:#e6e4de;margin-top:3px;border-radius:2px;overflow:hidden}.bb i{position:absolute;left:0;top:0;bottom:0;background:#9a9a97}.pr i{background:#2f5f93}
+.bb span{position:relative;font-size:11px;padding-left:6px;line-height:17px;color:#111;mix-blend-mode:normal;text-shadow:0 0 3px #fff}
+table{width:100%;border-collapse:collapse}td{padding:3px 0;border-bottom:1px solid #dedcd6;vertical-align:top}td:first-child{color:#666;width:42%}
+.note{font-size:11px;color:#666;margin-top:12px;border-top:1px solid #ddd;padding-top:8px}
+#bar{left:50%;transform:translateX(-50%);bottom:14px;padding:6px;display:flex;gap:5px;flex-wrap:wrap;justify-content:center;max-width:calc(100vw - 16px)}
+#hint{position:fixed;left:50%;transform:translateX(-50%);bottom:68px;color:#555;font-size:12px;pointer-events:none;text-align:center;white-space:nowrap}
+.lb{position:fixed;left:0;top:0;pointer-events:none;font-size:11.5px;font-weight:600;background:rgba(255,255,255,.92);border:1px solid #2f5f93;border-radius:3px;padding:2px 6px;white-space:nowrap;color:#1d3f66}
+.lb:before{content:"";position:absolute;left:-14px;top:50%;width:14px;border-top:1px solid #2f5f93}.lb:after{content:"";position:absolute;left:-18px;top:calc(50% - 3px);width:6px;height:6px;border-radius:50%;background:#2f5f93}
+#leg{left:210px;bottom:100px;padding:7px 10px;font-size:11px;display:none;max-width:300px}#leg b{display:block;height:8px;border-radius:2px;background:linear-gradient(90deg,#4068a0,#e0cc80,#c74a2a);margin:4px 0}
+#err{position:fixed;inset:0;display:none;background:#eee;padding:40px;font-size:16px;z-index:9}
+@media(max-width:900px){#info{left:8px;right:8px;top:auto;bottom:62px;width:auto;height:34vh}#nav{left:8px;top:8px;width:auto;flex-direction:row;overflow:auto;max-width:calc(100vw - 16px)}#top{top:56px;left:8px;padding:5px 9px}#hint{bottom:calc(34vh + 68px)}#leg{left:8px;bottom:calc(34vh + 90px)}#nav button{white-space:nowrap}}
+</style></head><body>
+<canvas id="gl"></canvas><div id="labs"></div>
+<div id="err"><b>WebGL is not available.</b><br>The i-TORQ visualizer needs a browser with WebGL enabled (try desktop Chrome, and check hardware acceleration in browser settings).</div>
+<div class="p" id="top"><div class="logo">i<i>-</i>TORQ</div><span class="sub">EV two-wheeler tyre concept · TVS Eurogrip TORQ 4.0 · Team I-TorQ</span><span class="badge">90/90-12 · 54J · TL</span></div>
+<div class="p" id="nav"></div><div class="p" id="info"></div>
+<div id="hint">Drag to rotate · Scroll to zoom · Select an engineering feature</div>
+<div class="p" id="bar"></div>
+<div class="p" id="leg"><b></b>Conceptual thermal view (relative, not measured): cooler → hotter. Shown for this module only.</div>
+<script>
+(function(){
+"use strict";
+const $=s=>document.querySelector(s),TP=Math.PI*2,CY=2.33,H=4,NN=52;
+const cv=$('#gl');
+const gl=cv.getContext('webgl',{antialias:true,alpha:false})||cv.getContext('experimental-webgl',{antialias:true});
+if(!gl){$('#err').style.display='block';return}
+const big=!!gl.getExtension('OES_element_index_uint');
+const ss=(a,b,x)=>{x=Math.min(1,Math.max(0,(x-a)/(b-a)));return x*x*(3-2*x)},sp=(a,p)=>Math.sign(a)*Math.pow(Math.abs(a),p);
+/* ---------- profile (mm): x lateral, r radial. 90/90-12: width 90, OD ~467, rim seat r=152 ---------- */
+const PF=[];(function(){const K=56,R=98,xe=37,ta=Math.acos(Math.pow(xe/45,1/.62)),tb=Math.PI-ta;
+const pt=t=>[45*sp(Math.cos(t),.62),190.5+38.5*sp(Math.sin(t),.5)],L=[];
+for(let k=0;k<K;k++){const x=xe-2*xe*k/(K-1),c=Math.sign(x)*Math.pow(Math.abs(x)/45,1/.62),t=Math.acos(c);L.push([x,190.5+38.5*sp(Math.sin(t),.5)])}
+const d=(TP-(tb-ta))/(R+1);for(let m=1;m<=R;m++)L.push(pt(tb+m*d));
+const n=L.length;for(let j=0;j<n;j++){const a=L[(j+n-1)%n],b=L[(j+1)%n],c=L[j];let nx=b[1]-a[1],nr=-(b[0]-a[0]);const l=Math.hypot(nx,nr);nx/=l;nr/=l;if(nx*c[0]+nr*(c[1]-190.5)<0){nx=-nx;nr=-nr}PF.push({x:c[0],r:c[1],nx,nr,v:(c[1]-152)/81})}})();
+/* ---------- tread pattern (multi-pitch, central rib, chamfers, cooling groove) ---------- */
+function tread(u,x,nr,base){const ax=Math.abs(x),A=base?0:1;
+const ph=NN*u+A*(.42*Math.sin(TP*5*u)+.2*Math.sin(TP*11*u+1)+.12*Math.sin(TP*17*u+2.1))+.02*ax;
+const dp=NN+A*(.42*TP*5*Math.cos(TP*5*u)+.2*TP*11*Math.cos(TP*11*u+1)+.12*TP*17*Math.cos(TP*17*u+2.1));
+const f=ph-Math.floor(ph);let gm=1-ss(.07,base?.11:.16,Math.abs(f-.25));gm*=base?1:ss(4.2,6.6,ax);
+const cg=base?0:1-ss(.7,1.5,Math.abs(ax-5.4)),bl=(1-gm)*(1-.6*cg),cm=(1-ss(35,41,ax))*ss(.3,.8,nr);
+return{ph,gm,bl,d:H*cm*bl,pr:NN/dp}}
+/* ---------- shaders ---------- */
+function prog(vs,fs){const mk=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(o));return o};
+const p=gl.createProgram();gl.attachShader(p,mk(gl.VERTEX_SHADER,vs));gl.attachShader(p,mk(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))console.error(gl.getProgramInfoLog(p));return p}
+const PRE='#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n';
+const pT=prog(`attribute vec3 aP,aN,aT;attribute vec4 aI;uniform mat4 uVP;varying vec3 vP,vN,vT;varying vec4 vI;void main(){vP=aP;vN=aN;vI=aI;vT=aT;gl_Position=uVP*vec4(aP,1.);}`,PRE+`
+varying vec3 vP,vN,vT;varying vec4 vI;uniform vec3 uC;uniform sampler2D uTex;uniform int uMode;uniform float uTh,uBase,uCut;
+float h31(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
+float vn(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(h31(i),h31(i+vec3(1,0,0)),f.x),mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x),f.y),mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x),mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x),f.y),f.z);}
+void main(){
+ if(uCut>.5&&vP.z>0.&&vP.y>2.33)discard;
+ vec3 N=normalize(vN),V=normalize(uC-vP);float dist=length(uC-vP);
+ float ins=step(dot(N,V),0.);N=mix(N,-N,ins);
+ vec3 q=vP*150.;float gr=vn(q)*.6+vn(q*2.7)*.4;float fd=1./(1.+dist*.35);
+ N=normalize(N+(vec3(vn(q+7.),vn(q+13.),vn(q+29.))-.5)*.16*fd);
+ float ax=abs(vI.y),blk=vI.w,gm=vI.z,f=fract(vI.x);
+ float crown=smoothstep(.80,.88,vT.y)*(1.-smoothstep(37.,42.,ax));
+ float zz=abs(fract(vI.y/3.4)-.5)*2.-.5;
+ float sip=(1.-smoothstep(.010,.028,abs(f+.03*zz-.64)))*smoothstep(.85,.97,blk)*smoothstep(6.,8.,ax)*(1.-uBase)*crown;
+ vec3 al=vec3(.040)*(.75+.5*gr)*(1.+.25*(vn(vP*7.)-.5));al*=1.-.65*sip;
+ float sw=smoothstep(36.,39.,ax)*(1.-crown);
+ float tv=(vT.y-.30)/.24,tu=vT.x>=0.?fract(vT.x*2.):0.;tu=vI.y>0.?tu:1.-tu;
+ float inb=sw*step(0.,tv)*step(tv,1.);
+ float tx=texture2D(uTex,vec2(tu,1.-tv)).r,tx2=texture2D(uTex,vec2(tu+.0012,1.-tv-.03)).r;
+ al*=1.+1.1*tx*inb;al*=1.+.9*(1.-smoothstep(0.,.012,abs(vT.y-.74)))*sw;
+ vec3 L1=normalize(vec3(.55,.85,.65)),L2=normalize(vec3(-.8,.35,.5)),L3=normalize(vec3(-.3,.45,-1.));
+ float ao=mix(.38,1.,blk*crown+(1.-crown))*(.8+.2*smoothstep(0.,.2,vT.y))*mix(.55,1.,smoothstep(0.,1.1,vP.y));
+ vec3 amb=mix(vec3(.34,.33,.31),vec3(.66,.67,.68),N.y*.5+.5);
+ float d1=max(dot(N,L1),0.),d2=max(dot(N,L2),0.),d3=max(dot(N,L3),0.);
+ vec3 H1=normalize(L1+V);float nh=max(dot(N,H1),0.);
+ float spc=pow(nh,28.)*.30+pow(nh,5.)*.05;
+ float fr=pow(1.-max(dot(N,V),0.),4.);vec3 R=reflect(-V,N);
+ vec3 env=mix(vec3(.30,.30,.29),vec3(.92,.92,.9),smoothstep(-.2,.8,R.y));
+ vec3 col=al*(amb*ao+vec3(1.,.97,.92)*d1*1.3+vec3(.8,.85,.95)*d2*.5+vec3(.9)*d3*.35);
+ col+=(spc*vec3(1.,.97,.92)+fr*env*.11)*ao*(.8+.4*gr);
+ col+=(tx-tx2)*inb*.05;
+ float m=0.;
+ if(uMode==1)m=max(1.-smoothstep(4.6,6.,ax),sip)*crown;
+ else if(uMode==2)m=(gm*(1.-gm)*3.6+smoothstep(26.,36.,ax)*.5*blk)*crown;
+ else if(uMode==3)m=crown*.8*blk;
+ else if(uMode==4)m=crown*.55+sw*.35;
+ else if(uMode==5)m=max(sip,smoothstep(20.,28.,ax)*crown*.6);
+ m=clamp(m,0.,1.);
+ if(uMode>0)col*=1.-.22*(1.-m);
+ vec3 tint=vec3(.17,.40,.70);
+ if(uMode==3)tint=mix(vec3(.45,.62,.80),vec3(.10,.26,.58),smoothstep(.75,1.3,vT.z));
+ col=mix(col,tint*(.25+.75*(d1*.8+.3)),m*.62);
+ if(uMode==2&&uTh>.5){float t=clamp(.18+.5*smoothstep(10.,34.,ax)+.25*gm*(1.-gm)*4.+uBase*.18,0.,1.);
+  vec3 tc=t<.5?mix(vec3(.25,.42,.62),vec3(.88,.80,.50),t*2.):mix(vec3(.88,.80,.50),vec3(.78,.28,.16),(t-.5)*2.);
+  col=mix(col,tc*(.3+.7*(d1+.3)),crown*.62);}
+ col=pow(max(1.-exp(-col*1.3),0.),vec3(.4545));gl_FragColor=vec4(col,1.);}`);
+const pF=prog(`attribute vec3 aP,aC;uniform mat4 uVP;varying vec3 vC,vP;void main(){vC=aC;vP=aP;gl_Position=uVP*vec4(aP,1.);}`,PRE+`
+varying vec3 vC,vP;uniform float uFl;uniform vec3 uBg;
+void main(){vec3 c=vC;
+ if(uFl>.5){float d=length(vP.xz);float sh=exp(-pow(vP.x/.8,2.)*1.3-pow(vP.z/1.2,2.)*1.6)*.42+exp(-pow(vP.x/.5,2.)-pow(vP.z/.3,2.))*.45+exp(-pow((vP.x+.4)/1.1,2.)-pow((vP.z+.9)/2.2,2.))*.16;
+  vec3 b=mix(vec3(.80,.80,.78),vec3(.90,.895,.88),exp(-d*.25));c=mix(uBg,b*(1.-sh),1.-smoothstep(5.,20.,d));}
+ gl_FragColor=vec4(c,1.);}`);
+/* ---------- geometry ---------- */
+const NT=PF.length,NP=big?720:360;let tyreVB=gl.createBuffer(),idxB=gl.createBuffer(),idxN=0;
+(function(){const I=new(big?Uint32Array:Uint16Array)(NP*NT*6);let k=0;for(let i=0;i<NP;i++)for(let j=0;j<NT;j++){const a=i*NT+j,b=i*NT+(j+1)%NT,c=(i+1)*NT+j,d=(i+1)*NT+(j+1)%NT;I[k++]=a;I[k++]=b;I[k++]=c;I[k++]=b;I[k++]=d;I[k++]=c}
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,idxB);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,I,gl.STATIC_DRAW);idxN=I.length})();
+function build(base){const D=new Float32Array((NP+1)*NT*13),P=new Float32Array((NP+1)*NT*3);
+for(let i=0;i<=NP;i++){const u=i/NP,a=u*TP,ca=Math.cos(a),sa=Math.sin(a);for(let j=0;j<NT;j++){const q=PF[j],t=tread(u,q.x,q.nr,base),r=q.r+q.nr*t.d,x=q.x+q.nx*t.d,k=i*NT+j;
+P[k*3]=x*.01;P[k*3+1]=CY+r*ca*.01;P[k*3+2]=r*sa*.01;const b=k*13;D[b+6]=t.ph;D[b+7]=q.x;D[b+8]=t.gm;D[b+9]=t.bl;D[b+10]=u;D[b+11]=q.v;D[b+12]=t.pr}}
+for(let i=0;i<=NP;i++){const i0=i==0?NP-1:i-1,i1=i==NP?1:i+1;for(let j=0;j<NT;j++){const A=(i1*NT+j)*3,B=(i0*NT+j)*3,C=(i*NT+(j+1)%NT)*3,E=(i*NT+(j+NT-1)%NT)*3;
+const fx=P[A]-P[B],fy=P[A+1]-P[B+1],fz=P[A+2]-P[B+2],tx=P[C]-P[E],ty=P[C+1]-P[E+1],tz=P[C+2]-P[E+2];
+let nx=ty*fz-tz*fy,ny=tz*fx-tx*fz,nz=tx*fy-ty*fx;const l=Math.hypot(nx,ny,nz)||1;const k=i*NT+j,b=k*13;
+D[b]=P[k*3];D[b+1]=P[k*3+1];D[b+2]=P[k*3+2];D[b+3]=nx/l;D[b+4]=ny/l;D[b+5]=nz/l}}
+gl.bindBuffer(gl.ARRAY_BUFFER,tyreVB);gl.bufferData(gl.ARRAY_BUFFER,D,gl.STATIC_DRAW)}
+/* cross-section cap at top (phi=0): rubber, belt, carcass ply, liner, bead wires, tread profile */
+const capB=gl.createBuffer();let capN=0;
+(function(){const V=[],tri=(a,b,c,col)=>{[a,b,c].forEach(p=>V.push(p[0]*.01,CY+p[1]*.01,.004,col[0],col[1],col[2]))};
+const at=(j,d)=>{const q=PF[j%NT];return[q.x-q.nx*d,q.r-q.nr*d]},ds=[0,5.5,7,9.2,10.6];
+const cols=[[.2,.2,.21],[.42,.48,.57],[.62,.56,.44],[.26,.26,.28]];
+for(let j=0;j<NT;j++){const q=PF[j],crown=q.nr>.5&&Math.abs(q.x)<34;for(let l=0;l<4;l++){let c=cols[l];if(l==1&&!crown)c=cols[2];
+const a=at(j,ds[l]),b=at(j,ds[l+1]),a2=at(j+1,ds[l]),b2=at(j+1,ds[l+1]);tri(a,b,a2,c);tri(b,b2,a2,c)}
+const t0=tread(0,q.x,q.nr,false),t1=tread(0,PF[(j+1)%NT].x,PF[(j+1)%NT].nr,false),p=PF[(j+1)%NT];
+const o0=[q.x+q.nx*t0.d,q.r+q.nr*t0.d],o1=[p.x+p.nx*t1.d,p.r+p.nr*t1.d],c0=at(j,0),c1=at(j+1,0);tri(c0,o0,c1,[.07,.07,.08]);tri(o0,o1,c1,[.07,.07,.08])}
+[-1,1].forEach(s=>{let bj=0,bd=1e9;PF.forEach((q,j)=>{const d=Math.abs(q.x-s*34)+Math.abs(q.r-166);if(d<bd){bd=d;bj=j}});const q=PF[bj],cx=q.x-q.nx*9,cr=q.r-q.nr*9;
+for(let k=0;k<16;k++){const a=k/16*TP,b=(k+1)/16*TP;tri([cx,cr],[cx+4.6*Math.cos(a),cr+4.6*Math.sin(a)],[cx+4.6*Math.cos(b),cr+4.6*Math.sin(b)],[.55,.57,.6])}
+tri([cx,cr+4],[at(bj-14,8)[0],at(bj-14,8)[1]],[cx+s*(-6),cr+3],[.3,.3,.33])});
+gl.bindBuffer(gl.ARRAY_BUFFER,capB);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(V),gl.STATIC_DRAW);capN=V.length/6})();
+const flB=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,flB);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-60,0,-60,.8,.8,.78,60,0,-60,.8,.8,.78,-60,0,60,.8,.8,.78,60,0,-60,.8,.8,.78,60,0,60,.8,.8,.78,-60,0,60,.8,.8,.78]),gl.STATIC_DRAW);
+/* sidewall marking texture (procedural canvas, no external asset) */
+const tc=document.createElement('canvas');tc.width=2048;tc.height=64;(function(){const c=tc.getContext('2d');c.fillStyle='#000';c.fillRect(0,0,2048,64);c.fillStyle='#fff';c.font='bold 34px Arial,sans-serif';c.textBaseline='middle';
+const t='i-TORQ  ·  EV TYRE CONCEPT  ·  90/90-12  54J  TL  ·  TUBELESS';c.fillText(t,(2048-c.measureText(t).width)/2,34)})();
+const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,tc);gl.generateMipmap(gl.TEXTURE_2D);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+const uT=n=>gl.getUniformLocation(pT,n),uF=n=>gl.getUniformLocation(pF,n),aT=n=>gl.getAttribLocation(pT,n),aF=n=>gl.getAttribLocation(pF,n);
+let baseOn=false,cutOn=false,mode=0;build(false);
+/* ---------- camera ---------- */
+const D2R=Math.PI/180,V=(y,p,d,t)=>({y:y*D2R,p:p*D2R,d,x:t[0],h:t[1],z:t[2]});
+const views=[V(40,9,8.6,[0,2.33,0]),V(76,6,3.5,[0,2.33,2.3]),V(52,10,3.2,[.25,2.33,2.25]),V(84,38,6.5,[0,2.9,1.1]),V(62,12,3.3,[0,4.25,0]),V(55,8,3.4,[.2,2.33,2.2])];
+const cur=Object.assign({},views[0]),dst=Object.assign({},views[0]);let vy=0,vp=0,drag=false,W=1,Hh=1,VP=new Float32Array(16);
+function go(v,instant){const dy=(((v.y-cur.y+Math.PI)%TP)+TP)%TP-Math.PI;Object.assign(dst,v,{y:cur.y+dy});vy=vp=0;if(instant){Object.assign(cur,dst)}kick()}
+const mul=(a,b)=>{const o=new Float32Array(16);for(let i=0;i<4;i++)for(let j=0;j<4;j++){let s=0;for(let k=0;k<4;k++)s+=a[k*4+j]*b[i*4+k];o[i*4+j]=s}return o};
+function matrices(){const cp=Math.cos(cur.p),e=[cur.x+cur.d*cp*Math.cos(cur.y),cur.h+cur.d*Math.sin(cur.p),cur.z+cur.d*cp*Math.sin(cur.y)],c=[cur.x,cur.h,cur.z];
+let f=[c[0]-e[0],c[1]-e[1],c[2]-e[2]],l=Math.hypot(...f);f=f.map(a=>a/l);let s=[-f[2],0,f[0]];l=Math.hypot(...s);s=s.map(a=>a/l);const u=[s[1]*f[2]-s[2]*f[1],s[2]*f[0]-s[0]*f[2],s[0]*f[1]-s[1]*f[0]];
+const dt=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];const v=[s[0],u[0],-f[0],0,s[1],u[1],-f[1],0,s[2],u[2],-f[2],0,-dt(s,e),-dt(u,e),dt(f,e),1];
+const t=1/Math.tan(.31),a=W/Hh,n=.1,fa=80,pm=[t/a,0,0,0,0,t,0,0,0,0,(fa+n)/(n-fa),-1,0,0,2*fa*n/(n-fa),0];
+if(W>900)pm[8]=(366-186)/W;VP=mul(pm,v);return e}
+function proj(p){const m=VP,x=m[0]*p[0]+m[4]*p[1]+m[8]*p[2]+m[12],y=m[1]*p[0]+m[5]*p[1]+m[9]*p[2]+m[13],w=m[3]*p[0]+m[7]*p[1]+m[11]*p[2]+m[15];return w>0?[(x/w*.5+.5)*W,(1-(y/w*.5+.5))*Hh]:null}
+/* ---------- draw ---------- */
+function draw(){const e=matrices();gl.viewport(0,0,cv.width,cv.height);gl.clearColor(.86,.855,.84,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);
+gl.useProgram(pF);gl.uniformMatrix4fv(uF('uVP'),false,VP);gl.uniform3f(uF('uBg'),.86,.855,.84);gl.uniform1f(uF('uFl'),1);gl.bindBuffer(gl.ARRAY_BUFFER,flB);
+let a=aF('aP'),c=aF('aC');gl.enableVertexAttribArray(a);gl.enableVertexAttribArray(c);gl.vertexAttribPointer(a,3,gl.FLOAT,false,24,0);gl.vertexAttribPointer(c,3,gl.FLOAT,false,24,12);gl.drawArrays(gl.TRIANGLES,0,6);
+gl.useProgram(pT);gl.uniformMatrix4fv(uT('uVP'),false,VP);gl.uniform3f(uT('uC'),e[0],e[1],e[2]);gl.uniform1i(uT('uMode'),mode);gl.uniform1f(uT('uTh'),mode==2?1:0);gl.uniform1f(uT('uBase'),baseOn?1:0);gl.uniform1f(uT('uCut'),cutOn?1:0);
+gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);gl.uniform1i(uT('uTex'),0);gl.bindBuffer(gl.ARRAY_BUFFER,tyreVB);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,idxB);
+[['aP',3,0],['aN',3,12],['aI',4,24],['aT',3,40]].forEach(x=>{const l=aT(x[0]);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,x[1],gl.FLOAT,false,52,x[2])});
+gl.disable(gl.CULL_FACE);gl.drawElements(gl.TRIANGLES,idxN,big?gl.UNSIGNED_INT:gl.UNSIGNED_SHORT,0);
+if(cutOn){gl.useProgram(pF);gl.uniform1f(uF('uFl'),0);gl.bindBuffer(gl.ARRAY_BUFFER,capB);gl.vertexAttribPointer(a,3,gl.FLOAT,false,24,0);gl.vertexAttribPointer(c,3,gl.FLOAT,false,24,12);gl.drawArrays(gl.TRIANGLES,0,capN)}
+[aT('aP'),aT('aN'),aT('aI'),aT('aT')].forEach(l=>{if(l>3)gl.disableVertexAttribArray(l)});}
+/* ---------- modules ---------- */
+const R=2.33;
+const M=[{n:'Overview'},
+{n:'Torque & Shear',t:'Instant torque and tread shear',ch:'Electric two-wheelers deliver torque almost instantly, which loads the tread in shear and drives local deformation, micro-slip and launch wear.',pm:'Continuous central rib, interlocking 3D sipes and better block support, giving a stiffness-oriented tread architecture.',why:'A continuous rib and supported blocks limit how far tread elements deflect under launch torque, so less rubber is scrubbed away.',sc:'Reference scenario: 110 Nm peak wheel torque · 500 N longitudinal force',rows:[['Shear deflection',2.86,1.02,'mm','−64.3%']],extra:'<div class=sc>Launch wear index reduction: <b>−56.4%</b> (modelled proxy)</div>',q:'MATLAB-modelled outputs for the stated scenario. Not experimentally measured.',
+ a:[[0,CY,R+.05,'Continuous central rib'],[.24,CY,R+.05,'Interlocking sipes (dark lines)'],[.34,CY+.25,R-.02,'Supported tread blocks']]},
+{n:'Thermal',t:'Regenerative braking and thermal management',ch:'Frequent regenerative braking adds repeated braking loads and thermal cycles, with a risk of heel-toe wear on block edges.',pm:'Chamfered block edges, cooling channels, heat-dissipation-oriented geometry and pressure-asymmetry optimisation.',why:'Chamfers soften edge stress concentration; open grooves increase convective cooling of the tread.',sc:'Regen torque 75 Nm · ambient 32 °C · cooling gain parameter 1.8×',rows:[['Peak tread temperature',60.9,48.4,'°C','−12.5 °C'],['Peak edge stress',.86,.56,'MPa','−34.9%']],extra:'<div class=sc>Heel-toe asymmetry index reduction is a separate metric (−72.0% in the model) and is not the edge-stress figure above.</div>',q:'Modelled values. The thermal colour layer is a conceptual relative illustration, not measured or simulated field data.',
+ a:[[.3,CY+.12,R+.05,'Chamfered block edges'],[.12,CY-.2,R+.05,'Cooling groove'],[.41,CY+.35,R-.12,'Shoulder: heat path to groove']]},
+{n:'NVH',t:'NVH and uneven wear',ch:'A repeated tread pitch creates tonal excitation, which adds noise and can promote uneven wear.',pm:'Multi-pitch sequencing and pitch distribution optimisation: block spacing varies around the circumference (blue tint = pitch length).',why:'Varying the spacing spreads energy from a single tonal peak across neighbouring frequencies.',sc:'50 km/h · average pitch 28 mm · targeted tonal component 496 Hz · pitch-sequencing parameter 1.50×',rows:[['Tonal / spectral proxy',62.5,60.2,'dB','−2.3 dB']],extra:'PITCH',q:'Relative modelled tonal proxy, not a calibrated pass-by SPL. Pitch strip is illustrative, not a sound recording.',
+ a:[[0,CY+R*Math.cos(.6),R*Math.sin(.6),'Short pitch'],[0,CY+R*Math.cos(1.25),R*Math.sin(1.25),'Long pitch'],[0,CY+R*Math.cos(1.9),R*Math.sin(1.9),'Varied block spacing']]},
+{n:'Load & Efficiency',t:'Load, crown and rolling resistance',ch:'Battery mass raises tyre load and deformation; rolling resistance directly affects efficiency and range.',pm:'Flatter crown, reinforced bead apex and optimised carcass stiffness. Cross-section is conceptual: apex and carcass are internal, not visible externally.',why:'A stiffer sidewall and bead region deflect less under load, which lowers hysteresis loss.',sc:'+28 kg battery on a 110 kg base rear axle mass = 138 kg total scenario · assumed wheel-load value 1,354 N',rows:[['Sidewall deflection',14.3,9.8,'mm','−31.5%'],['Rolling drag at 50 km/h',322.3,252.6,'W','−69.7 W']],extra:'<div class=sc>Estimated range gain: <b>+4.8%</b> under the stated model assumptions.</div>',q:'Modelled outputs. 1,354 N is the assumed wheel load for the total 138 kg scenario, not the load of the 28 kg alone.',
+ a:[[0,CY+R+.05,0,'Flatter crown'],[.45,CY+1.9,0,'Sidewall (carcass ply)'],[.3,CY+1.62,0,'Bead region (wire + apex)']]},
+{n:'Grip & Robustness',t:'Grip, cornering and impact robustness',ch:'The tyre must balance wet grip, cornering response, load support and damage resistance.',pm:'Interlocking 3D sipes, candidate partial-silica compound, stiffened carcass and optimised tread geometry.',why:'Sipes add edges for water clearance and grip; a stiffer carcass improves response and absorbs impacts.',sc:'Candidate compound: NR/BR/SBR hybrid with partial silica',rows:[['Wet grip coefficient proxy',.6,.68,'','+13%'],['Impact / plunger energy proxy',85,112.3,'J','≈ +32%']],extra:'<div class=sc>Cornering stiffness proxy: <b>+27.3%</b></div>',q:'Analytical model proxies, not experimentally measured performance. Use the Cross-section button for the conceptual carcass cutaway.',
+ a:[[.1,CY,R+.05,'Interlocking 3D sipes'],[.36,CY+.1,R-.05,'Shoulder / groove edge'],[.5,CY-.35,R-.45,'Sidewall support']]}];
+const infoEl=$('#info');
+function barRow(l,b,p,u,d){const m=Math.max(b,p);return `<div class=r><div class=rl><span>${l}</span><em>${d}</em></div><div class=bb><i style="width:${b/m*100}%"></i><span>Baseline ${b} ${u}</span></div><div class="bb pr"><i style="width:${p/m*100}%"></i><span>Proposed ${p} ${u}</span></div></div>`}
+function pitchSvg(){let u='',v='',x=0,y=0,k=0;while(x<300){u+=`<line x1=${x} x2=${x} y1=4 y2=20 stroke=#777 />`;x+=20}
+while(y<300){v+=`<line x1=${y} x2=${y} y1=4 y2=20 stroke=#2f5f93 />`;y+=20*(1+.27*Math.sin(k*1.7)+.12*Math.sin(k*4.1));k++}
+let sb='',sv='';for(let i=0;i<7;i++){sb+=`<rect x=${146+i*0}  y=0 width=0 height=0 />`}
+return `<h4>Conceptual pitch strip</h4><svg viewBox="0 0 300 62" width=100% style="background:#eceae5;border-radius:4px"><text x=4 y=36 font-size=9 fill=#555>Uniform pitch (single tonal peak)</text>${u}<g transform="translate(0,38)"><text x=4 y=34 font-size=9 fill=#555>Multi-pitch (energy spread)</text>${v}</g></svg><p style="font-size:11px;color:#666">Conceptual explanation only: not a recording or measured spectrum.</p>`}
+function info(i){if(!i){infoEl.innerHTML=`<div class=tag>OVERVIEW · TECHNICAL SPECIFICATION</div><h2>i-TORQ concept tyre</h2><table><tr><td>Concept</td><td>i-TORQ</td></tr><tr><td>Reference size</td><td>90/90-12</td></tr><tr><td>Load / speed designation</td><td>54J</td></tr><tr><td>Construction</td><td>Tubeless (TL)</td></tr><tr><td>Category</td><td>EV two-wheeler tyre</td></tr><tr><td>Candidate compound</td><td>NR/BR/SBR hybrid with partial silica</td></tr><tr><td>Candidate construction</td><td>Reinforced bead apex, optimised carcass</td></tr></table><h4>Five engineering challenges</h4><p>1 Instant torque &amp; tread shear<br>2 Regenerative braking &amp; thermal management<br>3 NVH &amp; uneven wear<br>4 Higher EV load &amp; rolling resistance<br>5 Grip, cornering &amp; impact robustness</p><div class=note><b>Read this as a concept.</b> Visible geometry is a procedural conceptual representation, not CAD data. Numeric results are MATLAB scenario outputs and analytical proxies. The tyre is not manufactured, experimentally validated or homologated. Use “Baseline tread” to compare a uniform-pitch, rib-less pattern.</div>`;return}
+const m=M[i];infoEl.innerHTML=`<div class=tag>MODULE ${i} · TECHNICAL AREA</div><h2>${m.t}</h2><h4>Engineering challenge</h4><p>${m.ch}</p><h4>Proposed modification</h4><p>${m.pm}</p><h4>Why it matters</h4><p>${m.why}</p><h4>Modelled results</h4><div class=sc>${m.sc}</div>${m.rows.map(r=>barRow(...r)).join('')}${m.extra=='PITCH'?pitchSvg():m.extra}<div class=note>${m.q}</div>`;infoEl.scrollTop=0}
+const labs=$('#labs');let anns=[];
+function setMod(i){mode=i;cutOn=i==4;go(views[i]);info(i);labs.innerHTML='';anns=(M[i].a||[]).map(a=>{const d=document.createElement('div');d.className='lb';d.textContent=a[3];labs.appendChild(d);return{d,p:a}});
+document.querySelectorAll('#nav button').forEach((b,k)=>b.classList.toggle('on',k==i));$('#leg').style.display=i==2?'block':'none';sync()}
+const nav=$('#nav');M.forEach((m,i)=>{const b=document.createElement('button');b.textContent=(i?i+' · ':'')+m.n;b.onclick=()=>setMod(i);nav.appendChild(b)});
+const bar=$('#bar');
+[['Reset camera',()=>go(views[0])],['¾ view',()=>go(V(40,9,8.6,[0,2.33,0]))],['Sidewall',()=>go(V(2,3,8.6,[0,2.33,0]))],['Tread',()=>go(V(90,5,7,[0,2.33,0]))],['Cross-section',()=>{cutOn=!cutOn;if(cutOn)go(V(62,12,3.3,[0,4.25,0]));sync();kick()},'cut'],['Baseline tread',()=>{baseOn=!baseOn;build(baseOn);sync();kick()},'base']].forEach(x=>{const b=document.createElement('button');b.textContent=x[0];b.onclick=x[1];if(x[2])b.id='b_'+x[2];bar.appendChild(b)});
+function sync(){$('#b_cut').classList.toggle('on',cutOn);$('#b_base').classList.toggle('on',baseOn);kick()}
+function labels(){anns.forEach(a=>{const s=proj(a.p.slice(0,3));if(s&&s[0]>200&&s[0]<W-(W>900?370:10)&&s[1]>10&&s[1]<Hh-10){a.d.style.display='block';a.d.style.transform=`translate(${s[0]+18}px,${s[1]-10}px)`}else a.d.style.display='none'})}
+/* ---------- input ---------- */
+const ptr=new Map();let pd=0,btn=0,lastUp=0;const d2=()=>{const a=[...ptr.values()];return Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1])};
+const clampC=()=>{dst.p=Math.min(1.45,Math.max(.02,dst.p));dst.d=Math.min(14,Math.max(1.5,dst.d))};
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptr.set(e.pointerId,[e.clientX,e.clientY]);btn=e.button;drag=true;vy=vp=0;if(ptr.size==2)pd=d2();cv.style.cursor='grabbing';kick()});
+cv.addEventListener('pointermove',e=>{const o=ptr.get(e.pointerId);if(!o)return;const dx=e.clientX-o[0],dy=e.clientY-o[1];ptr.set(e.pointerId,[e.clientX,e.clientY]);
+if(ptr.size==1){if(btn==2||e.shiftKey){const s=cur.d*.0018,cy=Math.cos(cur.y),sy=Math.sin(cur.y);dst.x=Math.max(-3,Math.min(3,dst.x+(sy*dx)*s));dst.z=Math.max(-3,Math.min(3,dst.z-(cy*dx)*s));dst.h=Math.max(.3,Math.min(5.5,dst.h+dy*s))}
+else{dst.y-=dx*.006;dst.p+=dy*.005;vy=-dx*.006*.6;vp=dy*.005*.6}}else if(ptr.size==2){const n=d2();dst.d*=pd/n;pd=n}clampC();kick()});
+const up=e=>{if(ptr.delete(e.pointerId)||1){if(!ptr.size){drag=false;cv.style.cursor='grab';const t=performance.now();if(t-lastUp<300)go(views[mode]);lastUp=t}kick()}};
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('wheel',e=>{e.preventDefault();dst.d*=Math.exp(e.deltaY*.001);clampC();kick()},{passive:false});
+cv.addEventListener('dblclick',()=>go(views[mode]));
+addEventListener('keydown',e=>{if(e.key=='Escape')setMod(0)});
+function resize(){const dp=Math.min(devicePixelRatio||1,2);W=innerWidth;Hh=innerHeight;cv.width=Math.round(W*dp);cv.height=Math.round(Hh*dp);kick()}
+addEventListener('resize',resize);
+/* ---------- loop (renders only while moving) ---------- */
+let run=false,last=0;function kick(){if(!run){run=true;last=performance.now();requestAnimationFrame(frame)}}
+function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;const k=1-Math.exp(-dt*7);let mv=false;
+if(!drag){dst.y+=vy;dst.p+=vp;vy*=.9;vp*=.9;if(Math.abs(vy)<2e-4)vy=0;if(Math.abs(vp)<2e-4)vp=0}clampC();
+for(const key of['y','p','d','x','h','z']){const d=dst[key]-cur[key];if(Math.abs(d)>1e-3){cur[key]+=d*k;mv=true}else cur[key]=dst[key]}
+draw();labels();if(mv||vy||vp||drag)requestAnimationFrame(frame);else run=false}
+resize();setMod(0);go(views[0],true);
+})();
+</script></body></html>
